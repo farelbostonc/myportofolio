@@ -765,6 +765,37 @@ class EducationAPITest(APITestCase):
             self.assertEqual(len(self.client.get(self.list_url, {'title': query}).data), 1)
         self.assertEqual(self.client.get(self.list_url, {'title': 'missing'}).data, [])
 
+    def test_owner_token_creates_education_and_logout_revokes_access(self):
+        login = self.client.post(
+            reverse("api:token"),
+            {"username": self.owner.username, "password": "test-password"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, 200)
+        headers = {"HTTP_AUTHORIZATION": f"Token {login.data['token']}"}
+        created = self.client.post(self.list_url, self.payload, format="json", **headers)
+        self.assertEqual(created.status_code, 201)
+        self.assertTrue(Education.objects.filter(pk=created.data["id"]).exists())
+
+        self.assertEqual(self.client.post(reverse("api:logout"), **headers).status_code, 204)
+        rejected = self.client.post(self.list_url, self.payload, format="json", **headers)
+        self.assertEqual(rejected.status_code, 401)
+        self.assertEqual(Education.objects.count(), 2)
+
+    def test_visitor_token_does_not_grant_create_permission(self):
+        login = self.client.post(
+            reverse("api:token"),
+            {"username": self.visitor.username, "password": "test-password"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, 200)
+        rejected = self.client.post(
+            self.list_url, self.payload, format="json",
+            HTTP_AUTHORIZATION=f"Token {login.data['token']}",
+        )
+        self.assertEqual(rejected.status_code, 403)
+        self.assertEqual(Education.objects.count(), 1)
+
     def education_state(self):
         return (
             list(Education.objects.order_by("pk").values()),
@@ -784,7 +815,7 @@ class EducationAPITest(APITestCase):
                     url = self.list_url if method == "post" else self.detail_url
                     payload = {**self.payload, "title": "Forbidden"}
                     response = getattr(self.client, method)(url, payload, format="json")
-                    self.assertEqual(response.status_code, 403)
+                    self.assertEqual(response.status_code, 401 if user is None else 403)
                     self.assertEqual(self.education_state(), before)
 
     def test_editor_can_patch_and_put(self):
